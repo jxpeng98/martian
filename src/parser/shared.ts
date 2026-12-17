@@ -1,9 +1,16 @@
 import * as md from '../markdown/index.js';
 import * as notion from '../notion/index.js';
 import {isSupportedCodeLang} from '../notion/index.js';
+import {OBSIDIAN_HIGHLIGHT} from '../markdown/obsidian.js';
 
 export function ensureLength(text: string, copy?: object) {
-  const chunks = text.match(/[^]{1,2000}/g) || [];
+  const chunks: string[] = [];
+  for (let start = 0; start < text.length; ) {
+    let end = Math.min(start + 2000, text.length);
+    if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+    chunks.push(text.slice(start, end));
+    start = end;
+  }
   return chunks.flatMap((item: string) => notion.richText(item, copy));
 }
 
@@ -28,8 +35,16 @@ export function parseInline(
   };
 
   switch (element.type) {
-    case 'text':
-      return ensureLength(element.value, copy);
+    case 'text': {
+      const output: notion.RichText[] = [];
+      let offset = 0;
+      for (const match of element.value.matchAll(OBSIDIAN_HIGHLIGHT)) {
+        output.push(...ensureLength(element.value.slice(offset, match.index), copy));
+        output.push(...ensureLength(match[1], {...copy, annotations: {...copy.annotations, color: 'yellow_background'}}));
+        offset = match.index + match[0].length;
+      }
+      return [...output, ...ensureLength(element.value.slice(offset), copy)];
+    }
 
     case 'delete':
       copy.annotations.strikethrough = true;
@@ -49,7 +64,7 @@ export function parseInline(
 
     case 'inlineCode':
       copy.annotations.code = true;
-      return [notion.richText(element.value, copy)];
+      return ensureLength(element.value, copy);
 
     case 'inlineMath':
       return [notion.richText(element.value, {...copy, type: 'equation'})];

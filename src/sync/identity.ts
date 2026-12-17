@@ -8,6 +8,9 @@ import type {
 } from './types.js';
 
 interface BuildNodeIdentityInput {
+  identityVersion?: 1 | 2;
+  literalEnding?: boolean;
+  explicitCounters?: Map<string, number>;
   siblingCounters: Map<string, number>;
   semanticBase: string;
   nodeType: SyncNodeType;
@@ -22,16 +25,21 @@ interface BuildNodeIdentityInput {
   slugify: (text: string) => string;
 }
 
-export function buildNodeIdentity(
-  input: BuildNodeIdentityInput,
-): {syncKey: string; identity: NodeIdentity} {
+export function buildNodeIdentity(input: BuildNodeIdentityInput): {
+  syncKey: string;
+  identity: NodeIdentity;
+} {
   const explicitKey = extractExplicitAnchor(input);
   const explicitBase = explicitKey
-    ? `${input.semanticBase}/explicit/${input.slugify(explicitKey) || explicitKey}`
+    ? input.identityVersion === 2
+      ? `root/explicit/${encodeURIComponent(explicitKey)}`
+      : `${input.semanticBase}/explicit/${input.slugify(explicitKey) || explicitKey}`
     : undefined;
   const semanticKey = nextSiblingDisambiguator(
     explicitBase ?? input.semanticBase,
-    input.siblingCounters,
+    explicitKey && input.identityVersion === 2
+      ? (input.explicitCounters ?? input.siblingCounters)
+      : input.siblingCounters,
   );
   const fallbackKey = buildFallbackKey(semanticKey, input.source, input.path);
   const syncKey =
@@ -91,7 +99,9 @@ export function finalizeSubtreeHash(
   });
 }
 
-function extractExplicitAnchor(input: BuildNodeIdentityInput): string | undefined {
+function extractExplicitAnchor(
+  input: BuildNodeIdentityInput,
+): string | undefined {
   const context: SyncAnchorContext = {
     nodeType: input.nodeType,
     plainText: input.plainText,
@@ -113,7 +123,17 @@ function extractExplicitAnchor(input: BuildNodeIdentityInput): string | undefine
     }
   }
 
-  const obsidianMatch = input.plainText?.match(/\^([A-Za-z0-9-]+)\s*$/);
+  if (
+    input.identityVersion === 2 &&
+    (input.literalEnding || !['paragraph', 'heading', 'list_item', 'callout'].includes(input.nodeType))
+  ) {
+    return undefined;
+  }
+  const obsidianMatch = input.plainText?.match(
+    input.identityVersion === 2
+      ? /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/
+      : /\^([A-Za-z0-9-]+)\s*$/,
+  );
   return obsidianMatch?.[1];
 }
 

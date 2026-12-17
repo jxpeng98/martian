@@ -2,21 +2,77 @@
 
 Convert Markdown and GitHub Flavoured Markdown to Notion API Blocks, RichText, and sync metadata.
 
-[![Node.js CI](https://github.com/tryfabric/martian/actions/workflows/ci.yml/badge.svg)](https://github.com/tryfabric/martian/actions/workflows/ci.yml)
+[![Node.js CI](https://github.com/jxpeng98/martian/actions/workflows/ci.yml/badge.svg)](https://github.com/jxpeng98/martian/actions/workflows/ci.yml)
 [![Code Style: Google](https://img.shields.io/badge/code%20style-google-blueviolet.svg)](https://github.com/google/gts)
 
 Martian is a Markdown parser to convert any Markdown content to Notion API block or RichText objects. It
 uses [unified](https://github.com/unifiedjs/unified) to create a Markdown AST, then converts the AST into Notion
 objects.
 
-Designed to make using the Notion SDK and API easier. Notion API version 1.0.
+## Installation
+
+Use Node.js 22 or later and an ESM project.
+
+```sh
+npm install @jxpeng98/martian@1.3.2
+```
+
+See the [1.3.2 release notes](https://github.com/jxpeng98/martian/blob/v1.3.2/CHANGELOG.md) for compatibility and migration details.
+
+## Markdown-first sync
+
+See [Martian 如何为 Share to NotionNext 生成同步计划](https://github.com/jxpeng98/martian/blob/v1.3.2/docs/sync-pipeline.md) for a Chinese walkthrough of Markdown edits, block matching and recovery.
+
+Use `@jxpeng98/martian/markdown` to classify prepared text and plan a single Markdown v2 write. Resolve local links and attachments in your host application first. Always check the fetched page against your saved remote baseline before sending an edit.
+
+```ts
+import {analyzeMarkdown, planMarkdownEdit, toNotionEnhancedMarkdown} from '@jxpeng98/martian/markdown';
+
+const source = 'First\n\nUpdated';
+const {requiresBlocks, needsIdentityCheck} = analyzeMarkdown(source);
+if (!requiresBlocks && !needsIdentityCheck) {
+  const edit = planMarkdownEdit('First\n\nOriginal', toNotionEnhancedMarkdown(source));
+  if (edit) {
+    const body = {...edit, markdown_version: 'v2'};
+    // PATCH /v1/pages/{page_id}/markdown with this JSON body.
+  }
+}
+```
+
+An unchanged document produces no edit. The planner can append new paragraphs, insert before a unique top-level paragraph or update one or more matching ranges. It expands ambiguous ranges and can fall back to matching the complete remote text. Never replay an uncertain insert without checking the result. Treat incomplete responses and unmatched edits as conflicts.
+
+| Import path | Use |
+| --- | --- |
+| `/core` | Scope a `MarkdownReader` to one conversion, reuse literal ranges, strip Obsidian comments and hash content. |
+| `/markdown` | Analyze syntax, format Markdown v2, plan edits, split large payloads and compare saved content. |
+| `/blocks` | Build a sync document, render blocks and plan mapped changes with `diffBlocks`. |
+| `/upload` | Validate and batch nested appends with a caller-supplied client. |
+| `/legacy` | Reproduce v1 Markdown hashes when migrating an existing baseline. |
+
+The package root still exports the original functions. For notes with block IDs, validate `markdownToSyncDocument(source, {identityVersion: 2}, reader).diagnostics` before writing. For a page with existing block mappings, keep using its mapped engine. Pass its root keys and records to `diffBlocks` together with the new sync document, indexed blocks and mapping safety flag. The host owns page identity, conflict handling, retries and durable checkpoints.
+
+Designed to make using the Notion SDK and API easier. The deep append helper uses the current `position` request shape; clients supply their own Notion API version header.
+
+### Block identities and resumable uploads
+
+Use `sync: {identityVersion: 2}` to enable Unicode identities, content-independent Obsidian block IDs, list images and hard breaks, and fourth-level headings. Version 1 remains the default so existing stored mappings keep their keys and rendering. Upgrade stored mappings only after verifying the unchanged legacy document; `preserveLegacyRendering: true` can generate v2 keys without changing legacy render units.
+
+The v2 renderer preserves the complete document by default. Duplicate block IDs produce error diagnostics; repeated semantic identities require explicit IDs for unambiguous incremental edits. The caller must inspect diagnostics before writing. Deep append validates the entire tree, batches by count and UTF-8 payload size, and handles large tables. `AppendBlocksDeepError` exposes confirmed mappings and the failed path; verified `resumeMappings` continue a partially completed append. Unknown write outcomes must be confirmed remotely before resuming.
+
+The installed SDK does not yet declare `heading_4`; Martian includes its documented wire type and retains compatibility with official SDK clients. Live tests with API `2026-03-11` and `2026-12-01` verified H4 creation and a fourth-level bullet update preserving all block IDs. Check other configured API versions separately.
+
+### Test Martian independently
+
+Run `pnpm test` for compilation, unit tests and lint. The [standalone suite](https://github.com/jxpeng98/martian/blob/v1.3.2/test/standalone.spec.ts) replays 2,400 deterministic edits and checks literal handling, byte limits, ambiguous IDs and validation before the first write.
+
+Run `pnpm check:package` to unpack a local tarball and run a Node.js consumer against the root export and all five subpaths. It uses the installed dependencies and a simulated append client. It checks 11 stop and resume points in a document with a four-level list and table, plus type declarations and embedded sources. Neither command requires Obsidian or a Notion token.
 
 ### Supported Markdown Elements
 
 - All inline elements (italics, bold, strikethrough, inline code, hyperlinks, equations)
 - Lists (ordered, unordered, checkboxes) - to any level of depth
   - Notion blocks support deeper nesting, but the `append block children` API only allows up to two levels of nesting per request payload
-- All headers (header levels >= 3 are treated as header level 3)
+- All headers (legacy rendering maps levels >= 3 to H3; sync v2 maps levels >= 4 to H4)
 - Code blocks, with language highlighting support
 - Block quotes
   - Supports GFM alerts (e.g. [!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION])
@@ -577,10 +633,14 @@ const result = await appendBlocksDeep(
 );
 
 // Every created block is paired with its zero-based path in the input tree.
-console.log(result.blockMappings.map(({path, block}) => ({path, id: block.id})));
+console.log(
+  result.blockMappings.map(({path, block}) => ({path, id: block.id})),
+);
 ```
 
 `appendBlocksDeep()` uses the Notion `2026-03-11` `position` shape (`start`, `end`, or `after_block`) and chunks sibling appends to the current maximum of 100 children per request. The legacy `after` option remains accepted and is converted to `after_block`. Before matching returned blocks to input paths, it verifies that the response contains the same number of blocks and that every returned block has an ID; malformed responses fail before `onAppend` is called.
+
+`beforeAppend` runs before each actual request and receives its `parentId`, `position`, `children`, and input `paths`. A callback can omit the argument. Already confirmed `resumeMappings` do not trigger the callback.
 
 #### Manually handling errors related to Notions's limits
 
@@ -778,3 +838,7 @@ Error: Unsupported markdown element: {"type":"heading","depth":1,"children":[{"t
 Built with 💙 by the team behind [Fabric](https://tryfabric.com).
 
 <img src="https://static.scarf.sh/a.png?x-pxid=79ae4e0a-7e48-4965-8a83-808c009aa47a" />
+
+### Obsidian source preservation
+
+For identity v2, block sync renders block HTML and footnote or reference definitions as source text. It keeps the corresponding reference markers. Legacy identity rendering is unchanged. `markdownLiteralRanges(source)` returns half-open UTF-16 offset pairs for code and math, including nested fences. Use the same source string for scanning and slicing.

@@ -1,7 +1,14 @@
 import {richText, supportedCodeLang, TableRowBlock} from './common.js';
 import {AppendBlockChildrenParameters} from '@notionhq/client/build/src/api-endpoints';
 
-export type Block = AppendBlockChildrenParameters['children'][number];
+type SdkBlock = AppendBlockChildrenParameters['children'][number];
+/** Notion's heading_4 wire shape, not yet present in SDK 5.26 typings. */
+export interface HeadingFourBlock {
+  object: 'block';
+  type: 'heading_4';
+  heading_4: {rich_text: RichText[]; children?: Block[]};
+}
+export type Block = SdkBlock | HeadingFourBlock;
 export type BlockWithoutChildren = Exclude<
   (Block & {
     type: 'paragraph';
@@ -155,6 +162,10 @@ export function headingThree(text: RichText[]): Block {
       rich_text: text,
     },
   };
+}
+
+export function headingFour(text: RichText[]): Block {
+  return {object: 'block', type: 'heading_4', heading_4: {rich_text: text}};
 }
 
 export function bulletedListItem(

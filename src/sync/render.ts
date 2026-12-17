@@ -27,10 +27,19 @@ export function syncDocumentToBlocks(
   options: SyncRenderOptions = {},
 ): notion.Block[] {
   const rendered = doc.root.flatMap(node => renderNode(node, options));
-  const truncate = !!(options.notionLimits?.truncate ?? true);
+  const truncate = !!(
+    options.notionLimits?.truncate ?? doc.identityVersion !== 2
+  );
   const limitCallback = options.notionLimits?.onError ?? (() => {});
 
-  if (rendered.length > LIMITS.PAYLOAD_BLOCKS) {
+  if (truncate && rendered.length > LIMITS.PAYLOAD_BLOCKS) {
+    if (!doc.diagnostics.some(item => item.code === 'render-truncated')) {
+      doc.diagnostics.push({
+        code: 'render-truncated',
+        level: 'error',
+        message: `Rendering truncated ${rendered.length} blocks to ${LIMITS.PAYLOAD_BLOCKS}. Disable truncation and append in batches.`,
+      });
+    }
     limitCallback(
       new Error(
         `Resulting blocks array exceeds Notion limit (${LIMITS.PAYLOAD_BLOCKS})`,
@@ -60,20 +69,17 @@ function renderNode(
     case 'heading_3':
       return [notion.headingThree(node.render.richText)];
 
+    case 'heading_4':
+      return [notion.headingFour(node.render.richText)];
+
     case 'bulleted_list_item':
-      return [
-        notion.bulletedListItem(node.render.richText, children),
-      ];
+      return [notion.bulletedListItem(node.render.richText, children)];
 
     case 'numbered_list_item':
-      return [
-        notion.numberedListItem(node.render.richText, children),
-      ];
+      return [notion.numberedListItem(node.render.richText, children)];
 
     case 'to_do':
-      return [
-        notion.toDo(node.render.checked, node.render.richText, children),
-      ];
+      return [notion.toDo(node.render.checked, node.render.richText, children)];
 
     case 'quote':
       return [notion.blockquote(node.render.richText, children)];

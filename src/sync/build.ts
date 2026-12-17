@@ -17,7 +17,11 @@ import {
   type HeadingScope,
   type SequenceContext,
 } from './context.js';
-import {buildNodeIdentity, finalizeSubtreeHash, hashContent} from './identity.js';
+import {
+  buildNodeIdentity,
+  finalizeSubtreeHash,
+  hashContent,
+} from './identity.js';
 import {
   buildTextAnchor,
   normalizeAssetRef,
@@ -42,11 +46,13 @@ interface NodeDraft {
   semanticBase: string;
   render: RenderBlockSpec;
   plainText?: string;
+  identityText?: string;
   originalRef?: string;
   source?: SourceRange;
 }
 
 interface FlowBuilder {
+  context: SequenceContext;
   nodes: SyncNode[];
   headingStack: HeadingScope[];
   scopePrefix: string;
@@ -104,6 +110,7 @@ export function buildSyncDocument(
 
   return {
     version: 1,
+    identityVersion: context.options.identityVersion,
     root: builder.nodes,
     flat: flattenSyncNodes(builder.nodes),
     diagnostics: context.diagnostics,
@@ -121,13 +128,19 @@ function createFlowBuilder(context: SequenceContext): FlowBuilder {
     nextHeadingStack?: HeadingScope[],
   ): SyncNode => {
     const path = [...context.pathPrefix, nodes.length];
-    const source = context.options.includeSourceRange ? draft.source : undefined;
+    const source = context.options.includeSourceRange
+      ? draft.source
+      : undefined;
+    const last = 'richText' in draft.render ? draft.render.richText.at(-1) : undefined;
     const {syncKey, identity} = buildNodeIdentity({
+      literalEnding: !draft.identityText && (last?.type === 'equation' || last?.annotations?.code),
+      identityVersion: context.options.identityVersion,
+      explicitCounters: context.explicitCounters,
       siblingCounters,
       semanticBase: draft.semanticBase,
       nodeType: draft.nodeType,
       stability: draft.stability,
-      plainText: draft.plainText,
+      plainText: draft.identityText ?? draft.plainText,
       originalRef: draft.originalRef,
       source,
       path,
@@ -136,6 +149,35 @@ function createFlowBuilder(context: SequenceContext): FlowBuilder {
       extractExplicitAnchor: context.options.extractExplicitAnchor,
       slugify: context.options.slugify,
     });
+
+    if (context.options.identityVersion === 2) {
+      if (identity.explicitKey) {
+        if (
+          (context.explicitCounters.get(
+            `root/explicit/${encodeURIComponent(identity.explicitKey)}`,
+          ) ?? 0) > 1
+        ) {
+          pushDiagnostic(context.diagnostics, {
+            code: 'duplicate-explicit-anchor',
+            level: 'error',
+            message: `Duplicate block ID: ${identity.explicitKey}`,
+            source,
+            syncKey,
+          });
+        }
+        if (!context.options.preserveLegacyRendering)
+          stripExplicitMarker(draft, identity.explicitKey);
+      } else if (/~\d+$/.test(identity.semanticKey)) {
+        pushDiagnostic(context.diagnostics, {
+          code: 'ambiguous-node-identity',
+          level: 'warning',
+          message:
+            'Repeated semantic identity; add a unique block ID before incremental edits.',
+          source,
+          syncKey,
+        });
+      }
+    }
 
     const contentHash = hashContent({
       nodeType: draft.nodeType,
@@ -179,6 +221,7 @@ function createFlowBuilder(context: SequenceContext): FlowBuilder {
   };
 
   return {
+    context,
     nodes,
     get headingStack() {
       return headingStack;
@@ -258,7 +301,15 @@ function buildHeadingNode(
       context.options.normalizeText(plainText || `heading-${element.depth}`),
     ) || `heading-${element.depth}`;
   const headingType =
-    element.depth === 1 ? 'heading_1' : element.depth === 2 ? 'heading_2' : 'heading_3';
+    element.depth === 1
+      ? 'heading_1'
+      : element.depth === 2
+        ? 'heading_2'
+        : context.options.identityVersion === 2 &&
+            !context.options.preserveLegacyRendering &&
+            element.depth >= 4
+          ? 'heading_4'
+          : 'heading_3';
   const nextHeadingStack = updateHeadingStack(
     builder.headingStack,
     element.depth,
@@ -290,21 +341,50 @@ function buildParagraphNodes(
   context: SequenceContext,
   builder: FlowBuilder,
 ) {
-  const tocDraft = maybeBuildTableOfContentsDraft(element, context, builder.headingStack);
+  const tocDraft = maybeBuildTableOfContentsDraft(
+    element,
+    context,
+    builder.headingStack,
+  );
   if (tocDraft) {
     builder.appendDraft(tocDraft);
     return;
   }
 
-  const segments = segmentParagraph(element);
+  const segments = segmentParagraph(
+    element,
+    context.options.identityVersion === 2 &&
+      !context.options.preserveLegacyRendering,
+  );
+  if (
+    context.options.identityVersion === 2 &&
+    !context.options.preserveLegacyRendering &&
+    segments.length > 1 &&
+    /(?:^|\s)\^[A-Za-z0-9-]+\s*$/.test(
+      plainTextFromRichText(
+        element.children.flatMap(child => parseSyncInline(child, context)),
+      ),
+    )
+  ) {
+    pushDiagnostic(context.diagnostics, {
+      code: 'segmented-paragraph-anchor',
+      level: 'error',
+      message:
+        'An anchored paragraph containing images has multiple render units. Put it in an anchored list item, or give each paragraph its own block ID.',
+      source: nodeSourceRange(element),
+    });
+  }
   segments.forEach(segment => {
     if (segment.type === 'paragraph') {
-      const richText = segment.children.flatMap(child => parseInline(child));
+      const richText = segment.children.flatMap(child =>
+        parseSyncInline(child, context),
+      );
       if (richText.length === 0) {
         pushDiagnostic(context.diagnostics, {
           code: 'empty-paragraph-segment',
           level: 'info',
-          message: 'Skipped an empty paragraph segment after inline normalization.',
+          message:
+            'Skipped an empty paragraph segment after inline normalization.',
           nodeType: 'paragraph',
           source: rangeFromNodes(segment.children),
         });
@@ -461,9 +541,59 @@ function buildListNodes(
 ) {
   element.children.forEach((item, index) => {
     const firstChild = item.children[0];
-    const paragraph = firstChild?.type === 'paragraph' ? firstChild : undefined;
-    const richText = paragraph
-      ? paragraph.children.flatMap(child => parseInline(child))
+    let paragraph = firstChild?.type === 'paragraph' ? firstChild : undefined;
+    let identityText: string | undefined;
+    if (
+      paragraph &&
+      context.options.identityVersion === 2 &&
+      !context.options.preserveLegacyRendering &&
+      paragraph.children.some(child => child.type === 'image')
+    ) {
+      const text = plainTextFromRichText(
+        paragraph.children.flatMap(child => parseSyncInline(child, context)),
+      );
+      const marker = text.match(/(?:^|\s)\^([A-Za-z0-9-]+)\s*$/);
+      if (marker) {
+        identityText = text;
+        const last = paragraph.children.at(-1);
+        if (
+          last?.type === 'text' &&
+          /(?:^|\s)\^[A-Za-z0-9-]+\s*$/.test(last.value)
+        ) {
+          paragraph = {
+            ...paragraph,
+            children: [
+              ...paragraph.children.slice(0, -1),
+              {
+                ...last,
+                value: last.value.replace(/(?:^|\s)\^[A-Za-z0-9-]+\s*$/, ''),
+              },
+            ],
+          };
+        } else
+          pushDiagnostic(context.diagnostics, {
+            code: 'segmented-list-anchor',
+            level: 'error',
+            message:
+              'A list block ID after an image must be plain trailing text.',
+            source: nodeSourceRange(paragraph),
+          });
+      }
+    }
+    const segments =
+      paragraph &&
+      context.options.identityVersion === 2 &&
+      !context.options.preserveLegacyRendering
+        ? segmentParagraph(paragraph, true)
+        : undefined;
+    const firstSegment = segments?.[0];
+    const firstInlines = segments
+      ? firstSegment?.type === 'paragraph'
+        ? firstSegment.children
+        : []
+      : paragraph?.children;
+    const richText = firstInlines
+      ? firstInlines.flatMap(child => parseSyncInline(child, context))
       : [];
     const plainText = plainTextFromRichText(richText);
     const anchor = buildTextAnchor(
@@ -478,9 +608,12 @@ function buildListNodes(
         : item.checked !== null && item.checked !== undefined
           ? ({type: 'to_do', checked: item.checked, richText} as const)
           : ({type: 'bulleted_list_item', richText} as const);
-    const restChildren = paragraph ? item.children.slice(1) : item.children.slice();
+    const restChildren = paragraph
+      ? item.children.slice(1)
+      : item.children.slice();
 
     if (
+      !segments &&
       paragraph &&
       paragraph.children.some(
         child => child.type === 'image' || child.type === 'break',
@@ -506,9 +639,27 @@ function buildListNodes(
         ),
         render,
         plainText,
+        identityText,
         source: nodeSourceRange(item),
       },
       childBuilder => {
+        if (segments) {
+          for (const segment of segments.slice(
+            firstSegment?.type === 'paragraph' ? 1 : 0,
+          )) {
+            if (segment.type === 'image')
+              buildImageDraft(
+                segment.image,
+                childBuilder.context,
+                childBuilder,
+              );
+            else
+              childBuilder.appendFlowNode({
+                ...paragraph!,
+                children: segment.children,
+              });
+          }
+        }
         restChildren.forEach(child => childBuilder.appendFlowNode(child));
       },
     );
@@ -520,8 +671,12 @@ function buildTableNode(
   context: SequenceContext,
   builder: FlowBuilder,
 ) {
-  const rows = element.children.map(row => notion.tableRow(row.children.map(cell => parseTableCell(cell))));
-  const tableWidth = element.children.length ? element.children[0].children.length : 0;
+  const rows = element.children.map(row =>
+    notion.tableRow(row.children.map(cell => parseTableCell(cell))),
+  );
+  const tableWidth = element.children.length
+    ? element.children[0].children.length
+    : 0;
   const plainText = rows
     .flatMap(row =>
       row.table_row.cells.map(cell => plainTextFromRichText(cell)),
@@ -735,7 +890,9 @@ function buildGfmCalloutDraft(
         );
       }
 
-      element.children.slice(1).forEach(child => childBuilder.appendFlowNode(child));
+      element.children
+        .slice(1)
+        .forEach(child => childBuilder.appendFlowNode(child));
     },
   );
 
@@ -749,7 +906,9 @@ function buildObsidianCalloutDraft(
   context: SequenceContext,
   builder: FlowBuilder,
 ): boolean {
-  const obsidianMatch = firstTextNode.value.match(/^\[!([a-z]+)\](?:[+-])?\s*/i);
+  const obsidianMatch = firstTextNode.value.match(
+    /^\[!([a-z]+)\](?:[+-])?\s*/i,
+  );
   if (!obsidianMatch) {
     return false;
   }
@@ -792,7 +951,9 @@ function buildObsidianCalloutDraft(
       source: nodeSourceRange(element),
     },
     childBuilder => {
-      element.children.slice(1).forEach(child => childBuilder.appendFlowNode(child));
+      element.children
+        .slice(1)
+        .forEach(child => childBuilder.appendFlowNode(child));
     },
   );
 
@@ -845,7 +1006,9 @@ function buildEmojiCalloutDraft(
       source: nodeSourceRange(element),
     },
     childBuilder => {
-      element.children.slice(1).forEach(child => childBuilder.appendFlowNode(child));
+      element.children
+        .slice(1)
+        .forEach(child => childBuilder.appendFlowNode(child));
     },
   );
 
@@ -860,9 +1023,15 @@ function appendSyntheticParagraphNode(
   const plainText = plainTextFromRichText(richText);
   const anchor = buildTextAnchor(
     plainText,
-    defaultNormalizeText,
-    defaultSlugify,
-    48,
+    builder.context.options.identityVersion === 2
+      ? builder.context.options.normalizeText
+      : defaultNormalizeText,
+    builder.context.options.identityVersion === 2
+      ? builder.context.options.slugify
+      : defaultSlugify,
+    builder.context.options.identityVersion === 2
+      ? builder.context.options.textAnchorLength
+      : 48,
   );
 
   builder.appendDraft({
@@ -952,11 +1121,14 @@ function flattenSyncNodes(nodes: SyncNode[]): SyncDocument['flat'] {
 
 function segmentParagraph(
   element: md.Paragraph,
+  preserveBreaks = false,
 ): Array<
-  {type: 'paragraph'; children: md.PhrasingContent[]} | {type: 'image'; image: md.Image}
+  | {type: 'paragraph'; children: md.PhrasingContent[]}
+  | {type: 'image'; image: md.Image}
 > {
   const segments: Array<
-    {type: 'paragraph'; children: md.PhrasingContent[]} | {type: 'image'; image: md.Image}
+    | {type: 'paragraph'; children: md.PhrasingContent[]}
+    | {type: 'image'; image: md.Image}
   > = [];
   let currentChildren: md.PhrasingContent[] = [];
 
@@ -980,7 +1152,7 @@ function segmentParagraph(
       return;
     }
 
-    if (child.type === 'break') {
+    if (child.type === 'break' && !preserveBreaks) {
       pushParagraph();
       return;
     }
@@ -990,6 +1162,47 @@ function segmentParagraph(
 
   pushParagraph();
   return segments;
+}
+
+function parseSyncInline(
+  child: md.PhrasingContent,
+  context: SequenceContext,
+): notion.RichText[] {
+  return child.type === 'break' &&
+    context.options.identityVersion === 2 &&
+    !context.options.preserveLegacyRendering
+    ? [notion.richText('\n')]
+    : parseInline(child);
+}
+
+function stripExplicitMarker(draft: NodeDraft, id: string): void {
+  if (!('richText' in draft.render) || !draft.plainText) return;
+  const suffix = draft.plainText.match(/(?:^|\s)\^([A-Za-z0-9-]+)\s*$/);
+  if (!suffix || suffix[1] !== id) return;
+  let remaining = suffix[0].length;
+  const richText = draft.render.richText.map(item =>
+    item.type === 'text' ? {...item, text: {...item.text}} : item,
+  );
+  for (let index = richText.length - 1; index >= 0 && remaining > 0; index--) {
+    const item = richText[index];
+    if (item.type !== 'text') break;
+    const remove = Math.min(remaining, item.text.content.length);
+    item.text.content = item.text.content.slice(
+      0,
+      item.text.content.length - remove,
+    );
+    remaining -= remove;
+  }
+  draft.render = {
+    ...draft.render,
+    richText: richText.filter(
+      item => item.type !== 'text' || item.text.content.length > 0,
+    ),
+  };
+  draft.plainText = draft.plainText.slice(
+    0,
+    draft.plainText.length - suffix[0].length,
+  );
 }
 
 function pushDiagnostic(

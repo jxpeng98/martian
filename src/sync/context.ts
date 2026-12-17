@@ -13,6 +13,8 @@ export interface HeadingScope {
 }
 
 export interface ResolvedSyncOptions {
+  identityVersion: 1 | 2;
+  preserveLegacyRendering: boolean;
   strictImageUrls: boolean;
   enableEmojiCallouts: boolean;
   includeSourceRange: boolean;
@@ -25,6 +27,7 @@ export interface ResolvedSyncOptions {
 }
 
 export interface SequenceContext {
+  explicitCounters: Map<string, number>;
   parentKey?: string;
   parentScopeKey: string;
   pathPrefix: number[];
@@ -46,14 +49,29 @@ export function defaultSlugify(text: string): string {
     .replace(/-+/g, '-');
 }
 
-export function resolveSyncOptions(options: SyncOptions = {}): ResolvedSyncOptions {
+export function unicodeSlugify(text: string): string {
+  return defaultNormalizeText(text.normalize('NFC'))
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-');
+}
+
+export function resolveSyncOptions(
+  options: SyncOptions = {},
+): ResolvedSyncOptions {
   return {
+    identityVersion: options.identityVersion ?? 1,
+    preserveLegacyRendering: options.preserveLegacyRendering ?? false,
     strictImageUrls: options.strictImageUrls ?? true,
     enableEmojiCallouts: options.enableEmojiCallouts ?? false,
     includeSourceRange: options.includeSourceRange ?? true,
     keyStrategy: options.keyStrategy ?? 'semantic-with-position',
     textAnchorLength: options.textAnchorLength ?? 48,
-    slugify: options.slugify ?? defaultSlugify,
+    slugify:
+      options.slugify ??
+      (options.identityVersion === 2 ? unicodeSlugify : defaultSlugify),
     normalizeText: options.normalizeText ?? defaultNormalizeText,
     explicitAnchorPattern: options.explicitAnchorPattern,
     extractExplicitAnchor: options.extractExplicitAnchor,
@@ -62,6 +80,7 @@ export function resolveSyncOptions(options: SyncOptions = {}): ResolvedSyncOptio
 
 export function createRootContext(options?: SyncOptions): SequenceContext {
   return {
+    explicitCounters: new Map(),
     parentScopeKey: 'root',
     pathPrefix: [],
     headingStack: [],
@@ -72,9 +91,14 @@ export function createRootContext(options?: SyncOptions): SequenceContext {
 
 export function createChildContext(
   parent: SequenceContext,
-  parentNode: {syncKey: string; path: number[]; identity: {semanticKey: string}},
+  parentNode: {
+    syncKey: string;
+    path: number[];
+    identity: {semanticKey: string};
+  },
 ): SequenceContext {
   return {
+    explicitCounters: parent.explicitCounters,
     parentKey: parentNode.syncKey,
     parentScopeKey: parentNode.identity.semanticKey,
     pathPrefix: parentNode.path,
@@ -105,7 +129,9 @@ export function updateHeadingStack(
   return [...stack.filter(item => item.level < level), {level, segment}];
 }
 
-export function buildScopedPath(...segments: Array<string | undefined>): string {
+export function buildScopedPath(
+  ...segments: Array<string | undefined>
+): string {
   return segments.filter(Boolean).join('/');
 }
 

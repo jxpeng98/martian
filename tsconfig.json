@@ -14,6 +14,7 @@
     "noImplicitReturns": true,
     "pretty": true,
     "sourceMap": true,
+    "inlineSources": true,
     "stripInternal": true,
     "rootDir": ".",
     "outDir": "build",
@@ -24,9 +25,5 @@
     "resolveJsonModule": true,
     "skipLibCheck": true
   },
-  "include": [
-    "src/**/*.ts",
-    "scripts/**/*.ts",
-    "src/**/*.json"
-  ]
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "src/**/*.json"]
 }

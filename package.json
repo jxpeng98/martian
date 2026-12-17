@@ -1,13 +1,33 @@
 {
   "name": "@jxpeng98/martian",
-  "version": "1.3.2-beta.5",
+  "version": "1.3.2",
   "description": "Converts Markdown to Notion Blocks and RichText",
   "repository": "https://github.com/jxpeng98/martian",
   "type": "module",
   "exports": {
     ".": {
-      "import": "./build/src/index.js",
-      "types": "./build/src/index.d.ts"
+      "types": "./build/src/index.d.ts",
+      "import": "./build/src/index.js"
+    },
+    "./core": {
+      "types": "./build/src/core.d.ts",
+      "import": "./build/src/core.js"
+    },
+    "./markdown": {
+      "types": "./build/src/markdown-api.d.ts",
+      "import": "./build/src/markdown-api.js"
+    },
+    "./blocks": {
+      "types": "./build/src/blocks.d.ts",
+      "import": "./build/src/blocks.js"
+    },
+    "./upload": {
+      "types": "./build/src/notion/upload.d.ts",
+      "import": "./build/src/notion/upload.js"
+    },
+    "./legacy": {
+      "types": "./build/src/legacy.d.ts",
+      "import": "./build/src/legacy.js"
     }
   },
   "main": "build/src/index.js",
@@ -16,6 +36,7 @@
     "dev": "node --import tsx src/index.ts",
     "test": "vitest run test",
     "lint": "eslint .",
+    "check:package": "node scripts/check-package.mjs",
     "clean": "rimraf build",
     "precompile": "node --import tsx scripts/languageMap.ts",
     "compile": "tsc",
@@ -70,7 +91,7 @@
   },
   "packageManager": "pnpm@10.33.2",
   "files": [
-    "build/",
+    "build/src/",
     "README.md",
     "LICENSE"
   ]

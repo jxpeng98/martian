@@ -27,7 +27,7 @@ export type RenderBlockSpec =
       richText: notion.RichText[];
     }
   | {
-      type: 'heading_1' | 'heading_2' | 'heading_3';
+      type: 'heading_1' | 'heading_2' | 'heading_3' | 'heading_4';
       richText: notion.RichText[];
     }
   | {
@@ -105,7 +105,7 @@ export interface NodeIdentity {
 
 export interface SyncDiagnostic {
   code: string;
-  level: 'info' | 'warning';
+  level: 'info' | 'warning' | 'error';
   message: string;
   nodeType?: string;
   path?: number[];
@@ -134,6 +134,7 @@ export interface SyncFlatNode extends Omit<SyncNode, 'children'> {
 
 export interface SyncDocument {
   version: 1;
+  identityVersion?: 1 | 2;
   root: SyncNode[];
   flat: SyncFlatNode[];
   diagnostics: SyncDiagnostic[];
@@ -149,6 +150,10 @@ export interface SyncAnchorContext {
 }
 
 export interface SyncOptions {
+  /** Version 1 preserves existing keys and rendering for stored mappings. */
+  identityVersion?: 1 | 2;
+  /** Generate v2 identities without changing v1 render units, for key-only migration. */
+  preserveLegacyRendering?: boolean;
   strictImageUrls?: boolean;
   enableEmojiCallouts?: boolean;
   includeSourceRange?: boolean;
