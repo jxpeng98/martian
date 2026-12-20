@@ -1,6 +1,41 @@
 // From https://github.com/syntax-tree/mdast
 
 import type {Node} from 'unist';
+import type {ApiColor, EmojiRequest} from '../notion/blocks.js';
+
+export interface SyntaxOptions {
+  /** Opt in per document. Leave disabled to reproduce 1.3.x rendering. */
+  extendedSyntax?: boolean;
+  /** Interpret a leading emoji in a blockquote as a callout icon. */
+  enableEmojiCallouts?: boolean;
+  /** Callout names are matched case-insensitively. */
+  callouts?: Record<
+    string,
+    {title?: string; color?: ApiColor; emoji?: EmojiRequest}
+  >;
+}
+
+export interface Container extends Parent {
+  type: 'container';
+  kind: 'toggle' | 'callout';
+  title: PhrasingContent[];
+  emoji?: EmojiRequest;
+  color?: ApiColor;
+  heading?: 1 | 2 | 3 | 4;
+  children: FlowContent[];
+}
+
+export interface Styled extends Parent {
+  type: 'styled';
+  style: {
+    underline?: boolean;
+    color?: ApiColor;
+    bold?: boolean;
+    italic?: boolean;
+    strikethrough?: boolean;
+  };
+  children: PhrasingContent[];
+}
 
 export interface Parent extends Node {
   children: MdastContent[];
@@ -70,6 +105,7 @@ export interface Definition extends Node {
 
 export interface Text extends Literal {
   type: 'text';
+  literal?: boolean;
 }
 
 export interface Emphasis extends Parent {
@@ -89,6 +125,7 @@ export interface Delete extends Parent {
 
 export interface InlineCode extends Literal {
   type: 'inlineCode';
+  fromTag?: boolean;
 }
 
 export interface InlineMath extends Literal {
@@ -97,6 +134,7 @@ export interface InlineMath extends Literal {
 
 export interface Break extends Node {
   type: 'break';
+  hard?: boolean;
 }
 
 export interface Link extends Parent, Resource {
@@ -106,6 +144,7 @@ export interface Link extends Parent, Resource {
 
 export interface Image extends Resource {
   type: 'image';
+  alt?: string | null;
 }
 
 export interface LinkReference extends Parent {
@@ -146,6 +185,7 @@ export type MdastContent =
   | RowContent;
 
 export type FlowContent =
+  | Container
   | Blockquote
   | Code
   | Heading
@@ -165,6 +205,7 @@ export type ListContent = ListItem;
 export type PhrasingContent = Link | LinkReference | StaticPhrasingContent;
 
 export type StaticPhrasingContent =
+  | Styled
   | Image
   | Break
   | Emphasis

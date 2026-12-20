@@ -1,3 +1,5 @@
+import {hashContent} from './identity.js';
+import {blockIdKey} from '../notion/block-id.js';
 import type {Block} from '../notion/index.js';
 import type {SyncNode, SyncDocument} from './types.js';
 
@@ -15,6 +17,7 @@ export interface SyncBlockRecord {
   contentHash: string;
   explicitKey?: string;
   matchText?: string;
+  imageRefHash?: string;
 }
 
 export interface MappedBlockDocument {
@@ -62,6 +65,7 @@ export interface BlockDiffResult {
   operations: BlockOperation[];
   requiresFullReplace: boolean;
   reason?: string;
+  reasonCode?: 'ambiguous-images';
 }
 
 const PATCHABLE_BLOCK_TYPES = new Set([
@@ -105,20 +109,45 @@ export function diffBlocks(
     };
   }
 
+  // Check the complete stored tree, including subtrees that will be
+  // removed. A reused ID could otherwise be both retained and deleted.
+  if (previous) {
+    const ids = new Set<string>();
+    const pending = [...previous.rootKeys];
+    while (pending.length) {
+      const key = pending.pop()!;
+      const record = previous.nodes[key];
+      const id = record && blockIdKey(record.blockId);
+      if (
+        !id ||
+        ids.has(id) ||
+        record.syncKey !== key ||
+        !Array.isArray(record.childKeys)
+      ) {
+        return {
+          operations: [],
+          requiresFullReplace: true,
+          reason: 'Missing or duplicate stored block mapping.',
+        };
+      }
+      ids.add(id);
+      for (const child of record.childKeys) pending.push(child);
+    }
+  }
   const writes: BlockOperation[] = [];
   const deletes: BlockOperation[] = [];
   let failure: string | undefined;
+  let reasonCode: BlockDiffResult['reasonCode'];
 
   function visit(oldKeys: string[], current: SyncNode[]): void {
-    const old = oldKeys.map(key => previous?.nodes[key]);
-    const missing = old.findIndex(record => !record);
-    if (missing !== -1) {
-      failure = `Stored sync node ${oldKeys[missing]} is missing.`;
+    const records = oldKeys.map(key => previous!.nodes[key]);
+    const matches = matchSiblings(records, current, payload);
+    if (!matches) {
+      reasonCode = 'ambiguous-images';
+      failure =
+        'Ambiguous repeated images. Sync caption edits separately from inserting or removing copies.';
       return;
     }
-
-    const records = old as SyncBlockRecord[];
-    const matches = matchSiblings(records, current, payload);
     const retained = new Set(matches.values());
     for (const node of current) {
       const block = payload.blocksByKey[node.syncKey];
@@ -164,7 +193,12 @@ export function diffBlocks(
 
   visit(previous?.rootKeys ?? [], payload.sync.root);
   return failure
-    ? {operations: [], requiresFullReplace: true, reason: failure}
+    ? {
+        operations: [],
+        requiresFullReplace: true,
+        reason: failure,
+        ...(reasonCode && {reasonCode}),
+      }
     : {operations: [...writes, ...deletes], requiresFullReplace: false};
 }
 
@@ -172,7 +206,8 @@ function matchSiblings(
   old: SyncBlockRecord[],
   current: SyncNode[],
   payload: MappedBlockDocument,
-): Map<string, number> {
+): Map<string, number> | undefined {
+  const reserved = new Set<number>();
   const candidates = new Map<number, number>();
   const claimed = new Set<number>();
   const matchUnique = (
@@ -185,6 +220,7 @@ function matchSiblings(
       if (
         oldIndex !== undefined &&
         !claimed.has(oldIndex) &&
+        !reserved.has(newIndex) &&
         !candidates.has(newIndex)
       ) {
         claimed.add(oldIndex);
@@ -196,6 +232,102 @@ function matchSiblings(
     old.map(node => node.explicitKey),
     current.map(node => node.identity.explicitKey),
   );
+  // Match stable non-image landmarks before considering captions. An equal
+  // total count can hide a deletion in one section and insertion in another.
+  if (current.some(n => n.render.type === 'asset' && n.render.caption)) {
+    matchUnique(
+      old.map(n =>
+        n.blockType === 'image' ? undefined : n.blockType + ':' + n.contentHash,
+      ),
+      current.map(n =>
+        n.nodeType === 'image'
+          ? undefined
+          : payload.blocksByKey[n.syncKey]?.type + ':' + n.contentHash,
+      ),
+    );
+    const boundaries = inOrderAnchors(
+      [...candidates].sort(([a], [b]) => a - b),
+    );
+    const urls = current.map(n =>
+      n.render.type === 'asset' && n.render.caption
+        ? n.identity.plainText
+        : undefined,
+    );
+    const prefixes = new Map<string, string | null>();
+    const refs = urls.map(url => {
+      if (!url) return;
+      const ref = hashContent(url);
+      const prefix = url.slice(0, 256);
+      prefixes.set(
+        prefix,
+        prefixes.has(prefix) && prefixes.get(prefix) !== ref ? null : ref,
+      );
+      return ref;
+    });
+    const prior = old.map(n => {
+      if (n.blockType !== 'image' || !n.matchText) return n.imageRefHash;
+      return (
+        n.imageRefHash ??
+        (n.matchText.length === 256
+          ? prefixes.get(n.matchText)
+          : hashContent(n.matchText))
+      );
+    });
+    // Legacy snapshots kept only 256 characters. When that prefix collides,
+    // upgrade only an unchanged sequence, never guess from the prefix alone.
+    if (prior.includes(null)) {
+      if (
+        old.length !== current.length ||
+        old.some((n, i) => n.contentHash !== current[i].contentHash)
+      )
+        return;
+      prior.forEach((ref, i) => {
+        if (ref === null) prior[i] = refs[i];
+      });
+    }
+    const repeated = new Set<string>();
+    for (const values of [prior, refs]) {
+      const seen = new Set<string>();
+      for (const ref of values) {
+        if (!ref) continue;
+        if (seen.has(ref)) repeated.add(ref);
+        seen.add(ref);
+      }
+    }
+    const groups = (values: Array<string | null | undefined>, side: 0 | 1) => {
+      const result = new Map<string, number[]>();
+      let section = 0;
+      values.forEach((ref, i) => {
+        while (section < boundaries.length && boundaries[section][side] < i)
+          section++;
+        if (
+          !ref ||
+          !repeated.has(ref) ||
+          (side ? claimed.has(i) : candidates.has(i))
+        )
+          return;
+        const key = section + ':' + ref;
+        const indices = result.get(key) ?? [];
+        indices.push(i);
+        result.set(key, indices);
+      });
+      return result;
+    };
+    const before = groups(prior, 1);
+    const after = groups(refs, 0);
+    for (const indices of before.values())
+      for (const i of indices) claimed.add(i);
+    for (const [key, indices] of after) {
+      for (const i of indices) reserved.add(i);
+      const previous = before.get(key) ?? [];
+      const pairs = imagePairs(
+        previous.map(i => old[i].contentHash),
+        indices.map(i => current[i].contentHash),
+      );
+      if (!pairs) return;
+      for (const [a, b] of pairs) candidates.set(indices[b], previous[a]);
+    }
+  }
   matchUnique(
     old.map(node => `${node.blockType}:${node.contentHash}`),
     current.map(
@@ -223,7 +355,7 @@ function matchSiblings(
     const newGap = current
       .slice(newStart, newAnchor)
       .map((_, index) => newStart + index)
-      .filter(index => !candidates.has(index));
+      .filter(index => !reserved.has(index) && !candidates.has(index));
     const compatiblePair = (a: number, b: number) =>
       compatible(
         old[a],
@@ -244,6 +376,55 @@ function matchSiblings(
     newStart = newAnchor + 1;
   }
   return matches;
+}
+
+// Unchanged, unique captions bound independent runs. If a run both changes
+// length and has unmatched images on each side, there is no trustworthy ID.
+function imagePairs(
+  before: string[],
+  after: string[],
+): Array<[number, number]> | undefined {
+  const anchors: Array<[number, number]> = [];
+  if (before.length !== after.length) {
+    const positions = uniqueIndices(before);
+    for (const [key, b] of uniqueIndices(after)) {
+      const a = positions.get(key);
+      if (a === undefined) continue;
+      if (anchors.length && anchors[anchors.length - 1][0] >= a) return;
+      anchors.push([a, b]);
+    }
+  }
+  const pairs: Array<[number, number]> = [];
+  let left = 0,
+    right = 0;
+  for (const [a, b] of [...anchors, [before.length, after.length]]) {
+    if (a - left === b - right) {
+      while (left < a) pairs.push([left++, right++]);
+    } else {
+      // Repeated unchanged captions may still have one unique alignment
+      // (A,A -> X,A,A). The earliest and latest embeddings must agree.
+      const inserting = a - left < b - right;
+      const small = inserting ? before.slice(left, a) : after.slice(right, b);
+      const large = inserting ? after.slice(right, b) : before.slice(left, a);
+      const last = new Array<number>(small.length);
+      let j = large.length;
+      for (let i = small.length - 1; i >= 0; i--) {
+        while (--j >= 0 && large[j] !== small[i]) continue;
+        if (j < 0) return;
+        last[i] = j;
+      }
+      j = 0;
+      for (let i = 0; i < small.length; i++, j++) {
+        while (large[j] !== small[i]) j++;
+        if (last[i] !== j) return;
+        pairs.push(inserting ? [left + i, right + j] : [left + j, right + i]);
+      }
+    }
+    if (a < before.length) pairs.push([a, b]);
+    left = a + 1;
+    right = b + 1;
+  }
+  return pairs;
 }
 
 function uniqueIndices(keys: Array<string | undefined>): Map<string, number> {

@@ -8,6 +8,7 @@ import {
   RichTextOptions,
 } from './parser/internal.js';
 import type * as md from './markdown/index.js';
+import {readExtended} from './markdown/extended.js';
 import gfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import {
@@ -34,6 +35,11 @@ export function markdownToBlocks(
 
   options?: BlocksOptions,
 ): notion.Block[] {
+  if (options?.extendedSyntax)
+    return renderSyncDocumentToBlocks(
+      markdownToSyncDocument(body, options),
+      options,
+    );
   const root = unified()
     .use(markdown)
     .use(gfm)
@@ -44,7 +50,7 @@ export function markdownToBlocks(
 
 /**
  * Parses inline Markdown content into Notion RichText objects.
- * Only supports plain text, italics, bold, strikethrough, inline code, and hyperlinks.
+ * Use extendedSyntax to enable inline style tags and combined highlights.
  *
  * @param text any inline Markdown or GFM content
  * @param options Any additional option
@@ -53,6 +59,8 @@ export function markdownToRichText(
   text: string,
   options?: RichTextOptions,
 ): notion.RichText[] {
+  if (options?.extendedSyntax)
+    return parseRichText(readExtended(text, options).root, options);
   const root = unified()
     .use(markdown)
     .use(gfm)
@@ -65,6 +73,14 @@ export function markdownToSyncDocument(
   options?: SyncOptions,
   reader = new MarkdownReader(),
 ): SyncDocument {
+  if (options?.extendedSyntax && !options.preserveLegacyRendering) {
+    if (options.identityVersion === 1)
+      throw new Error('extendedSyntax requires identityVersion 2');
+    return buildSyncDocument(readExtended(body, options, reader).root, {
+      ...options,
+      identityVersion: 2,
+    });
+  }
   const source = stripObsidianComments(
     body,
     body.includes('%%') ? reader.literalRanges(body) : undefined,
@@ -93,6 +109,8 @@ export function markdownToBlocksWithSync(
 ): {blocks: notion.Block[]; sync: SyncDocument} {
   const sync = markdownToSyncDocument(body, {
     ...options?.sync,
+    extendedSyntax: options?.sync?.extendedSyntax ?? options?.extendedSyntax,
+    callouts: options?.sync?.callouts ?? options?.callouts,
     strictImageUrls: options?.sync?.strictImageUrls ?? options?.strictImageUrls,
     enableEmojiCallouts:
       options?.sync?.enableEmojiCallouts ?? options?.enableEmojiCallouts,
@@ -110,6 +128,7 @@ export function markdownToBlocksWithSync(
 
 export {LIMITS, paragraph} from './notion/index.js';
 export type {Block} from './notion/index.js';
+export type {SyntaxOptions} from './markdown/types.js';
 export type {
   SyncDocument,
   SyncFlatNode,

@@ -1,15 +1,19 @@
 import {protectLiterals} from './obsidian.js';
+import {containerRanges} from './boundaries.js';
 
 function paragraphs(markdown: string): string[] {
   const {text, restore} = protectLiterals(markdown);
   // Container interiors are not independent insertion targets.
   const parts: string[] = [];
-  let container = false;
+  const ranges = containerRanges(text);
+  if (!ranges) return [markdown];
+  let at = 0,
+    i = 0;
   for (const part of text.split('\n\n')) {
-    if (container) parts[parts.length - 1] += '\n\n' + restore(part);
+    while (ranges[i] && ranges[i][1] <= at) i++;
+    if (ranges[i]?.[0] < at) parts[parts.length - 1] += '\n\n' + restore(part);
     else parts.push(restore(part));
-    if (part.startsWith('<callout ')) container = true;
-    if (part.endsWith('</callout>')) container = false;
+    at += part.length + 2;
   }
   return parts;
 }

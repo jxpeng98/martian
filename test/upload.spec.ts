@@ -3,7 +3,7 @@ import {appendBlocksDeep, AppendBlocksDeepError} from '../src/notion/upload';
 import type {
   AppendBlockChildrenParameters,
   AppendBlockChildrenResponse,
-} from '@notionhq/client/build/src/api-endpoints';
+} from '@notionhq/client';
 import {describe, expect, it, vi} from 'vitest';
 
 describe('appendBlocksDeep', () => {

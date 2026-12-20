@@ -7,7 +7,7 @@ import {syncDocumentToBlocks} from '../sync/render.js';
 import type {SyncOptions} from '../sync/types.js';
 
 /** Options common to all methods. */
-export interface CommonOptions {
+export interface CommonOptions extends md.SyntaxOptions {
   /**
    * Define how to behave when an item exceeds the Notion's request limits.
    * @see https://developers.notion.com/reference/request-limits#limits-for-property-values
@@ -28,7 +28,6 @@ export interface CommonOptions {
 export interface BlocksOptions extends CommonOptions {
   /** Whether to render invalid images as text */
   strictImageUrls?: boolean;
-  enableEmojiCallouts?: boolean;
 }
 
 export interface RichTextOptions extends CommonOptions {

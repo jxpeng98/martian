@@ -7,6 +7,7 @@ import {
 } from '@jxpeng98/martian';
 import {
   analyzeMarkdown,
+  toNotionEnhancedMarkdown,
   planMarkdownEdit,
   segmentMarkdown,
   equivalentMarkdown,
@@ -29,6 +30,25 @@ assert.equal(markdownToBlocks('- item')[0].type, 'bulleted_list_item');
 assert.notEqual(hashContent('Draft'), hashContent('Published'));
 assert.equal(toNotionEnhancedMarkdownV1('plain'), 'plain');
 assert.equal(analyzeMarkdown('Text').requiresBlocks, false);
+const syntax = {extendedSyntax: true};
+const example =
+  '> [!tip]- Hint\n> <u>Answer</u>\n>\n> ![Figure](https://example.org/a.png)';
+assert.equal(analyzeMarkdown(example, syntax).requiresBlocks, false);
+assert.match(
+  toNotionEnhancedMarkdown(example, syntax),
+  /<toggle color="green_bg">[\s\S]*<u>Answer<\/u>/,
+);
+const extended = convert(example, {sync: syntax});
+assert.deepEqual(
+  extended.sync.flat.map(n => n.nodeType),
+  ['toggle', 'paragraph', 'image'],
+);
+const [, figure] = extended.blocks[0].toggle.children;
+assert.equal(figure.image.caption[0].text.content, 'Figure');
+assert.equal(
+  markdownToRichText('==**x**==', syntax)[0].annotations.color,
+  'yellow_background',
+);
 assert(equivalentMarkdown('**Text**', '<b>Text</b>'));
 assert.deepEqual(segmentMarkdown('甲甲\n\n乙乙', 8), ['甲甲', '乙乙']);
 assert.equal(

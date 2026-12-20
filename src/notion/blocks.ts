@@ -1,12 +1,14 @@
 import {richText, supportedCodeLang, TableRowBlock} from './common.js';
-import {AppendBlockChildrenParameters} from '@notionhq/client/build/src/api-endpoints';
+// The explicit .js path works in NodeNext and avoids importing the SDK's
+// Node HTTP transport types into parser-only projects.
+import type {AppendBlockChildrenParameters} from '@notionhq/client/build/src/api-endpoints.js';
 
 type SdkBlock = AppendBlockChildrenParameters['children'][number];
 /** Notion's heading_4 wire shape, not yet present in SDK 5.26 typings. */
 export interface HeadingFourBlock {
   object: 'block';
   type: 'heading_4';
-  heading_4: {rich_text: RichText[]; children?: Block[]};
+  heading_4: {rich_text: RichText[]; children?: Block[]; is_toggleable?: boolean};
 }
 export type Block = SdkBlock | HeadingFourBlock;
 export type BlockWithoutChildren = Exclude<
@@ -84,11 +86,12 @@ export function blockquote(
   };
 }
 
-export function image(url: string): Block {
+export function image(url: string, caption?: RichText[]): Block {
   return {
     object: 'block',
     type: 'image',
     image: {
+      ...(caption ? {caption} : {}),
       type: 'external',
       external: {
         url: url,
@@ -166,6 +169,18 @@ export function headingThree(text: RichText[]): Block {
 
 export function headingFour(text: RichText[]): Block {
   return {object: 'block', type: 'heading_4', heading_4: {rich_text: text}};
+}
+
+export function toggle(
+  richText: RichText[],
+  children: Block[],
+  color?: ApiColor,
+): Block {
+  return {
+    object: 'block',
+    type: 'toggle',
+    toggle: {rich_text: richText, color: color ?? 'default', children},
+  } as Block;
 }
 
 export function bulletedListItem(

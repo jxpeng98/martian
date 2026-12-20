@@ -55,6 +55,15 @@ function renderNode(
   options: SyncRenderOptions,
 ): notion.Block[] {
   const children = node.children.flatMap(child => renderNode(child, options));
+  const spec = node.render;
+  if ('toggleable' in spec && spec.toggleable)
+    return [
+      {
+        object: 'block',
+        type: spec.type,
+        [spec.type]: {rich_text: spec.richText, is_toggleable: true, children},
+      } as notion.Block,
+    ];
 
   switch (node.render.type) {
     case 'paragraph':
@@ -83,6 +92,9 @@ function renderNode(
 
     case 'quote':
       return [notion.blockquote(node.render.richText, children)];
+
+    case 'toggle':
+      return [notion.toggle(node.render.richText, children, node.render.color)];
 
     case 'callout':
       return [
@@ -129,7 +141,7 @@ function renderAssetNode(
       return [notion.paragraph([notion.richText(asset.originalRef)])];
     }
 
-    return [notion.image(resolved.url)];
+    return [notion.image(resolved.url, asset.caption)];
   }
 
   if (strict && !isValidExternalUrl(resolved.url)) {

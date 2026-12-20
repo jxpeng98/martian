@@ -13,6 +13,7 @@ export interface HeadingScope {
 }
 
 export interface ResolvedSyncOptions {
+  extendedSyntax: boolean;
   identityVersion: 1 | 2;
   preserveLegacyRendering: boolean;
   strictImageUrls: boolean;
@@ -62,6 +63,8 @@ export function resolveSyncOptions(
   options: SyncOptions = {},
 ): ResolvedSyncOptions {
   return {
+    extendedSyntax:
+      !!options.extendedSyntax && !options.preserveLegacyRendering,
     identityVersion: options.identityVersion ?? 1,
     preserveLegacyRendering: options.preserveLegacyRendering ?? false,
     strictImageUrls: options.strictImageUrls ?? true,

@@ -1,4 +1,5 @@
 import type * as notion from '../notion/index.js';
+import type {SyntaxOptions} from '../markdown/types.js';
 import type {supportedCodeLang, TableRowBlock} from '../notion/index.js';
 
 export type SyncNodeType =
@@ -10,6 +11,7 @@ export type SyncNodeType =
   | 'list_item'
   | 'quote'
   | 'callout'
+  | 'toggle'
   | 'divider'
   | 'table'
   | 'code'
@@ -29,6 +31,12 @@ export type RenderBlockSpec =
   | {
       type: 'heading_1' | 'heading_2' | 'heading_3' | 'heading_4';
       richText: notion.RichText[];
+      toggleable?: boolean;
+    }
+  | {
+      type: 'toggle';
+      richText: notion.RichText[];
+      color?: notion.ApiColor;
     }
   | {
       type: 'bulleted_list_item';
@@ -62,6 +70,7 @@ export type RenderBlockSpec =
       url: string;
       originalRef: string;
       name?: string;
+      caption?: notion.RichText[];
     }
   | {
       type: 'table';
@@ -149,13 +158,12 @@ export interface SyncAnchorContext {
   semanticBase: string;
 }
 
-export interface SyncOptions {
+export interface SyncOptions extends SyntaxOptions {
   /** Version 1 preserves existing keys and rendering for stored mappings. */
   identityVersion?: 1 | 2;
   /** Generate v2 identities without changing v1 render units, for key-only migration. */
   preserveLegacyRendering?: boolean;
   strictImageUrls?: boolean;
-  enableEmojiCallouts?: boolean;
   includeSourceRange?: boolean;
   keyStrategy?: 'semantic' | 'semantic-with-position';
   textAnchorLength?: number;

@@ -125,7 +125,10 @@ function extractExplicitAnchor(
 
   if (
     input.identityVersion === 2 &&
-    (input.literalEnding || !['paragraph', 'heading', 'list_item', 'callout'].includes(input.nodeType))
+    (input.literalEnding ||
+      !['paragraph', 'heading', 'list_item', 'callout', 'toggle'].includes(
+        input.nodeType,
+      ))
   ) {
     return undefined;
   }

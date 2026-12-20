@@ -1,4 +1,5 @@
 import {MarkdownReader} from './obsidian.js';
+import {containerRanges} from './boundaries.js';
 
 const bytes = (source: string) =>
   new TextEncoder().encode(JSON.stringify(source)).length;
@@ -23,25 +24,16 @@ export function segmentMarkdown(
   let start = 0,
     size = 2,
     lines = 0;
-  const root = new MarkdownReader().takeRoot(source);
-  // The Markdown parser may return several HTML and paragraph nodes for
-  // one v2 callout. Keep the entire container together.
-  let container = false;
+  const reader = new MarkdownReader();
+  const ranges = containerRanges(source, reader.literalRanges(source));
+  if (!ranges) return undefined;
+  const root = reader.takeRoot(source);
+  let range = 0;
   const nodes = (root.children ?? []).filter(node => {
-    if (!container && node.type !== 'html') return true;
-    const include = !container;
-    if (node.value?.startsWith('<callout ')) container = true;
-    if (
-      container &&
-      source
-        .slice(node.position?.start.offset, node.position?.end.offset)
-        .trimEnd()
-        .endsWith('</callout>')
-    )
-      container = false;
-    return include;
+    const at = node.position?.start.offset ?? 0;
+    while (ranges[range] && ranges[range][1] <= at) range++;
+    return !ranges[range] || ranges[range][0] >= at;
   });
-  if (container) return undefined;
   for (let i = 0; i < nodes.length; i++) {
     const at = nodes[i].position?.start.offset ?? 0;
     const end = nodes[i + 1]?.position?.start.offset ?? source.length;

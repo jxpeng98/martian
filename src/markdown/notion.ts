@@ -5,11 +5,21 @@ import {
 } from './obsidian.js';
 import {GFM_ALERT_MAP, isGfmAlertType} from '../notion/common.js';
 import {normalizeListIndentation} from './indentation.js';
+import type {SyntaxOptions} from './types.js';
+import {readExtended} from './extended.js';
+import {renderExtended} from './v2.js';
 
 export function toNotionEnhancedMarkdown(
   markdown: string,
-  formatObsidianMarkup = true,
+  formatObsidianMarkup: boolean | SyntaxOptions = true,
 ): string {
+  if (
+    typeof formatObsidianMarkup === 'object' &&
+    formatObsidianMarkup.extendedSyntax
+  ) {
+    const parsed = readExtended(markdown, formatObsidianMarkup);
+    return renderExtended(parsed, toNotionEnhancedMarkdown);
+  }
   const output: string[] = [];
   let previousKind: string | undefined;
   const content = formatObsidianMarkup
@@ -56,7 +66,12 @@ function formatObsidianLine(line: string): string {
     .replace(/ {2,}$/, '\\');
 }
 
-export function isNotionMarkdownV2Safe(markdown: string): boolean {
+export function isNotionMarkdownV2Safe(
+  markdown: string,
+  options?: SyntaxOptions,
+): boolean {
+  if (options?.extendedSyntax)
+    return !readExtended(markdown, options).requiresBlocks;
   return isSafe(protectLiterals(markdown));
 }
 
@@ -120,7 +135,14 @@ function callouts(source: string) {
 }
 
 /** Classify prepared Markdown. The host resolves wiki targets and local assets first. */
-export function analyzeMarkdown(markdown: string) {
+export function analyzeMarkdown(markdown: string, options?: SyntaxOptions) {
+  if (options?.extendedSyntax) {
+    const {requiresBlocks, needsIdentityCheck} = readExtended(
+      markdown,
+      options,
+    );
+    return {requiresBlocks, needsIdentityCheck};
+  }
   const literals = protectLiterals(markdown);
   const source = literals.text;
   const requiresBlocks =

@@ -17,6 +17,9 @@ it.each([
   ],
   ['|甲|乙|\n|---|---|\n|1|2|', '| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |'],
   ['Line\\\nBreak', 'Line<br />Break'],
+  ['- item\\\n  next', '- item<br />next'],
+  ['<u>one\\\ntwo</u>', '<u>one<br />two</u>'],
+  ['|head|\n|---|\n|a<br />b|', '| head |\n| --- |\n| a<br/>b |'],
 ])('accepts a v2 readback of %s', (source, result) => {
   expect(equivalentMarkdown(source, result)).toBe(true);
 });
@@ -30,6 +33,9 @@ it.each([
   ['# Hello', 'Hello'],
   ['- [x] Done', '- [ ] Done'],
   ['`<br />`', '` `'],
+  ['|head|\n|---|\n|a<br />b|', '|head|\n|---|\n|a\\\nb|'],
+  ['|head|\n|---|\n|a<br />b|', '|head|\n|---|\n|a|\n|b|'],
+  ['[line](https://example.org/a<br/>b)', '[line](https://example.org/a\\\nb)'],
 ])('rejects lossy conversion of %s', (source, result) => {
   expect(equivalentMarkdown(source, result)).toBe(false);
 });

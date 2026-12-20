@@ -35,7 +35,12 @@ export function parseInline(
   };
 
   switch (element.type) {
+    case 'styled':
+      Object.assign(copy.annotations, element.style);
+      return element.children.flatMap(child => parseInline(child, copy));
+
     case 'text': {
+      if (element.literal) return ensureLength(element.value, copy);
       const output: notion.RichText[] = [];
       let offset = 0;
       for (const match of element.value.matchAll(OBSIDIAN_HIGHLIGHT)) {
@@ -68,6 +73,9 @@ export function parseInline(
 
     case 'inlineMath':
       return [notion.richText(element.value, {...copy, type: 'equation'})];
+
+    case 'break':
+      return element.hard ? [notion.richText('\n', copy)] : [];
 
     default:
       return [];

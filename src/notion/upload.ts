@@ -1,8 +1,9 @@
 import type {
   AppendBlockChildrenParameters,
   AppendBlockChildrenResponse,
-} from '@notionhq/client/build/src/api-endpoints';
+} from '@notionhq/client/build/src/api-endpoints.js';
 import type {Block} from './blocks.js';
+import {blockIdKey} from './block-id.js';
 
 type AppendFn = (
   args: AppendBlockChildrenParameters,
@@ -97,6 +98,14 @@ export async function appendBlocksDeep(
     requestCount: 0,
   };
   const resume = new Map<string, AppendedBlockMapping['block']>();
+  const usedIds = new Set([blockIdKey(parentId)]);
+  const position =
+    options.position ??
+    (options.after
+      ? {type: 'after_block' as const, after_block: {id: options.after}}
+      : undefined);
+  if (position?.type === 'after_block')
+    usedIds.add(blockIdKey(position.after_block.id));
   for (const mapping of options.resumeMappings ?? []) {
     let candidates = blocks;
     let target: Block | undefined;
@@ -109,26 +118,36 @@ export async function appendBlocksDeep(
         (getTypedBlockData(target, target.type!)?.children as Block[]) ?? [];
     }
     const key = mapping.path.join('.');
+    const id = blockIdKey(mapping.block.id);
     if (
       !target ||
-      !mapping.block.id ||
+      !id ||
+      usedIds.has(id) ||
       resume.has(key) ||
       ('type' in mapping.block && mapping.block.type !== target.type)
     )
       throw new Error('Invalid or duplicate resume mapping');
-    resume.set(key, mapping.block);
+    usedIds.add(id);
+    // Partial SDK responses may only contain an ID. The input tree still
+    // identifies table parents and the corresponding inline row offset.
+    resume.set(key, {
+      ...mapping.block,
+      type: target.type,
+    } as AppendedBlockMapping['block']);
   }
   for (const key of resume.keys()) {
-    const parent = key.slice(0, key.lastIndexOf('.'));
-    if (key.includes('.') && !resume.has(parent))
+    const prefix = key.slice(0, key.lastIndexOf('.') + 1);
+    const parent = resume.get(prefix.slice(0, -1));
+    if (prefix && !parent)
       throw new Error('Resume mapping is missing its parent');
+    const index = Number(key.slice(prefix.length));
+    // A table's first row is created inline with its parent.
+    const first = parent && 'type' in parent && parent.type === 'table' ? 1 : 0;
+    if (index < first || (index > first && !resume.has(prefix + (index - 1))))
+      throw new Error('Resume mappings must be a contiguous sibling prefix');
   }
   return appendBlocksDeepInternal(client, parentId, blocks, {
-    position:
-      options.position ??
-      (options.after
-        ? {type: 'after_block', after_block: {id: options.after}}
-        : undefined),
+    position,
     batchSize,
     depth: 0,
     pathPrefix: [],
@@ -136,6 +155,7 @@ export async function appendBlocksDeep(
     onAppend: options.onAppend,
     result,
     resume,
+    usedIds,
     beforeAppend: options.beforeAppend,
   });
 }
@@ -152,6 +172,7 @@ async function appendBlocksDeepInternal(
     onAppend?: AppendBlocksDeepOptions['onAppend'];
     result: AppendBlocksDeepResult;
     resume: Map<string, AppendedBlockMapping['block']>;
+    usedIds: Set<string>;
     beforeAppend?: AppendBlocksDeepOptions['beforeAppend'];
   },
 ): Promise<AppendBlocksDeepResult> {
@@ -214,6 +235,14 @@ async function appendBlocksDeepInternal(
         context.depth,
       );
       const created = responseBlocks.map((block, index) => {
+        if (!known) {
+          const id = blockIdKey(block.id);
+          if (!id || context.usedIds.has(id))
+            throw new Error(
+              'Notion append returned an invalid or duplicate block ID',
+            );
+          context.usedIds.add(id);
+        }
         if ('type' in block && block.type !== batch[index].type)
           throw new Error('Notion append returned an unexpected block type');
         return {
@@ -270,6 +299,7 @@ async function appendBlocksDeepInternal(
           onAppend: context.onAppend,
           result,
           resume: context.resume,
+          usedIds: context.usedIds,
           beforeAppend: context.beforeAppend,
         });
       }

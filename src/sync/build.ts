@@ -242,6 +242,10 @@ function buildFlowNode(
   builder: FlowBuilder,
 ) {
   switch (node.type) {
+    case 'container':
+      buildContainerNode(node, context, builder);
+      return;
+
     case 'heading':
       buildHeadingNode(node, context, builder);
       return;
@@ -287,6 +291,40 @@ function buildFlowNode(
         source: nodeSourceRange(node),
       });
   }
+}
+
+function buildContainerNode(
+  element: md.Container,
+  context: SequenceContext,
+  builder: FlowBuilder,
+) {
+  const richText = element.title.flatMap(child => parseInline(child));
+  const plainText = plainTextFromRichText(richText);
+  const anchor = buildTextAnchor(
+    plainText,
+    context.options.normalizeText,
+    context.options.slugify,
+    context.options.textAnchorLength,
+  );
+  const nodeType = element.kind;
+  const render: RenderBlockSpec = element.heading
+    ? {type: `heading_${element.heading}`, richText, toggleable: true}
+    : element.kind === 'callout'
+      ? {type: 'callout', richText, emoji: element.emoji!, color: element.color!}
+      : {type: 'toggle', richText, color: element.color};
+  builder.appendDraft(
+    {
+      nodeType,
+      stability: 'stable',
+      plainText,
+      render,
+      semanticBase: buildScopedPath(builder.scopePrefix, `${nodeType}/${anchor}`),
+      source: nodeSourceRange(element),
+    },
+    childBuilder => {
+      element.children.forEach(child => childBuilder.appendFlowNode(child));
+    },
+  );
 }
 
 function buildHeadingNode(
@@ -467,7 +505,7 @@ function buildBlockquoteNode(
       ? (firstChild as md.Paragraph).children[0]
       : undefined;
 
-  if (firstTextNode?.type === 'text') {
+  if (!context.options.extendedSyntax && firstTextNode?.type === 'text') {
     const firstParagraph = firstChild as md.Paragraph;
     const gfmAlert = buildGfmCalloutDraft(
       element,
@@ -786,6 +824,9 @@ function createImageDraft(
       url: image.url,
       originalRef: image.url,
       name: assetKind === 'file' ? assetDisplayName(image.url) : undefined,
+      ...(context.options.extendedSyntax && assetKind === 'image'
+        ? {caption: ensureLength(image.alt || image.title || '')}
+        : {}),
     },
     plainText: image.url,
     originalRef: image.url,

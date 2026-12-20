@@ -14,14 +14,57 @@ objects.
 Use Node.js 22 or later and an ESM project.
 
 ```sh
-npm install @jxpeng98/martian@1.3.2
+npm install @jxpeng98/martian@1.4.0
 ```
 
-See the [1.3.2 release notes](https://github.com/jxpeng98/martian/blob/v1.3.2/CHANGELOG.md) for compatibility and migration details.
+See the [1.4.0 release notes](https://github.com/jxpeng98/martian/blob/master/CHANGELOG.md) for compatibility and migration details.
+
+## Extended syntax in 1.4
+
+Enable `extendedSyntax` on a new document to use the same syntax in [Notion-flavored Markdown v2](https://developers.notion.com/guides/data-apis/notion-flavored-markdown) and [Blocks](https://developers.notion.com/reference/block). Pass the same options to the classifier and the renderer. The option is off by default so existing pages keep their 1.3.x rendering and sync mappings.
+
+```ts
+import {
+  analyzeMarkdown, markdownToBlocksWithSync, toNotionEnhancedMarkdown,
+  type SyntaxOptions,
+} from '@jxpeng98/martian';
+
+const syntax: SyntaxOptions = {
+  extendedSyntax: true,
+  callouts: {review: {title: 'Review', emoji: '📘', color: 'blue_background'}},
+};
+const source = [
+  '> [!review]- **Checklist**',
+  '> <u>Read</u> the ==**notes**==.',
+  '>',
+  '> ![Figure 1](https://example.org/figure.png)',
+].join('\n');
+const {blocks, sync} = markdownToBlocksWithSync(source, {sync: syntax});
+if (sync.diagnostics.some(d => d.level === 'error')) throw new Error('Invalid sync tree');
+if (!analyzeMarkdown(source, syntax).requiresBlocks) {
+  const markdown = toNotionEnhancedMarkdown(source, syntax);
+  // Use this string for a Markdown v2 page, or use blocks for a mapped page.
+}
+```
+
+| Input | Output |
+| --- | --- |
+| `==**bold**==`, `<u>`, `<mark>`, `<b>`, `<i>`, `<s>` | Combined highlighting, underline and emphasis, including links |
+| `<span color="red">`, `<span style="background-color: blue">` | Text or background colour. Hex and RGB values approximate a Notion colour. Only one colour applies per run. |
+| `<kbd>Ctrl</kbd>`, `<br>` | Inline code and hard breaks, including breaks in table cells |
+| `> [!note] Title` | Callout with a separate title and nested Markdown children. Aliases include `summary`, `hint`, `faq`, `check`, `error` and `cite`. |
+| `> [!warning]- Title`, `> [!tip]+ Title` | Coloured toggle with an emoji prefix. Both signs create the same foldable structure. Notion controls the initial expansion state. |
+| `> [!toggle] Title` | Plain toggle |
+| `<details>` with `<summary>Title</summary>` | Nested toggle. Use `<summary>## Title</summary>` for a toggle heading (H1–H4). Place the closing `</details>` on its own line after the body. |
+| `![Figure](image.png)` | Image caption from the alt text, falling back to the optional Markdown title. Resolve local images in the host before writing. |
+
+`markdownToBlocks`, `markdownToRichText`, `markdownToSyncDocument`, and `isNotionMarkdownV2Safe` also accept `syntax`. Extended block rendering selects identity v2. Explicit v1 plus extended syntax is rejected. `preserveLegacyRendering` takes precedence during key-only migrations.
+
+Keep the rendering options, custom callouts and engine with each page's baseline. Changing them can change hashes or turn a callout into a toggle. Finish pending writes first and inspect the diff against a verified baseline before opting in on a mapped page. With extended syntax enabled, the Markdown formatter throws for input classified as requiring Blocks, including unresolved wiki links, unsupported HTML and mixed inline images.
 
 ## Markdown-first sync
 
-See [Martian 如何为 Share to NotionNext 生成同步计划](https://github.com/jxpeng98/martian/blob/v1.3.2/docs/sync-pipeline.md) for a Chinese walkthrough of Markdown edits, block matching and recovery.
+See [Martian 如何为 Share to NotionNext 生成同步计划](./docs/sync-pipeline.md) for a Chinese walkthrough of Markdown edits, block matching and recovery.
 
 Use `@jxpeng98/martian/markdown` to classify prepared text and plan a single Markdown v2 write. Resolve local links and attachments in your host application first. Always check the fetched page against your saved remote baseline before sending an edit.
 
@@ -63,9 +106,9 @@ The installed SDK does not yet declare `heading_4`; Martian includes its documen
 
 ### Test Martian independently
 
-Run `pnpm test` for compilation, unit tests and lint. The [standalone suite](https://github.com/jxpeng98/martian/blob/v1.3.2/test/standalone.spec.ts) replays 2,400 deterministic edits and checks literal handling, byte limits, ambiguous IDs and validation before the first write.
+Run `pnpm test` for compilation, unit tests and lint. The [standalone suite](./test/standalone.spec.ts) replays 2,400 deterministic edits and checks literal handling, byte limits, ambiguous IDs and validation before the first write.
 
-Run `pnpm check:package` to unpack a local tarball and run a Node.js consumer against the root export and all five subpaths. It uses the installed dependencies and a simulated append client. It checks 11 stop and resume points in a document with a four-level list and table, plus type declarations and embedded sources. Neither command requires Obsidian or a Notion token.
+Run `pnpm check:package` to unpack a local tarball and run a Node.js consumer against the root export and all five subpaths. It uses the installed dependencies and a simulated append client. It checks 11 stop and resume points in a document with a four-level list and table, compiles a strict TypeScript NodeNext consumer and checks the archive contents and embedded sources. Neither command requires Obsidian or a Notion token.
 
 ### Supported Markdown Elements
 

@@ -8,6 +8,7 @@ interface PositionedNode {
   value?: string;
   position?: {start: {offset?: number}; end: {offset?: number}};
   children?: PositionedNode[];
+  title?: unknown;
 }
 
 const literalNodes = new Set(['code', 'inlineCode', 'math', 'inlineMath']);
@@ -91,11 +92,13 @@ export class MarkdownReader {
 /** Keep otherwise unsupported source as readable text on the block sync path. */
 export function preserveSourceText(root: PositionedNode, source: string): void {
   const visit = (parent: PositionedNode) => {
+    if (parent.type === 'container' && Array.isArray(parent.title))
+      visit({type: 'paragraph', children: parent.title});
     parent.children?.forEach((child, index, siblings) => {
       const inline = child.type === 'footnoteReference' ||
         child.type === 'linkReference' || child.type === 'imageReference';
       const flow = child.type === 'footnoteDefinition' || child.type === 'definition' ||
-        (child.type === 'html' && ['root', 'blockquote', 'listItem'].includes(parent.type));
+        (child.type === 'html' && ['root', 'blockquote', 'listItem', 'container'].includes(parent.type));
       if (!inline && !flow) {
         visit(child);
         return;

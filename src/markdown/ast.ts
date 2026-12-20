@@ -35,6 +35,7 @@ export function text(value: string): Text {
 export function image(url: string, alt: string, title: string): Image {
   return {
     type: 'image',
+    alt,
     url: url,
     title: title,
   };
